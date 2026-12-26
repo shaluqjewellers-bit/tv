@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -191,6 +190,10 @@ button{
 @media(prefers-reduced-motion:reduce){
  .azan-overlay.active .azan-background{animation:none;opacity:1}
 }
+/* Azan owns the main stage, including smart-TV native video layers. */
+.stage.azan-priority .slide,.stage.azan-priority .rates-embed{display:none!important}
+.azan-overlay .azan-live-label{max-width:92%;width:max-content;white-space:normal;text-align:center;z-index:2}
+html.shaluq-mobile .stage.azan-priority{height:clamp(240px,65vw,420px);min-height:240px}
 
 .azan-symbol{
  font-size:clamp(36px,5vw,70px);
@@ -593,7 +596,7 @@ html.shaluq-mobile #shaluq-view-switch{bottom:6px;opacity:.9}
 /* Mobile-only alignment and portrait opener. */
 html.shaluq-mobile header .logo{grid-column:1/-1;justify-self:center;width:min(220px,75%);max-height:88px;object-position:center}
 html.shaluq-mobile header .clock{grid-column:1/-1;text-align:center;justify-self:stretch}
-html.shaluq-mobile .stage.mobile-rates-focus{height:var(--mobile-bullion-height,130px);min-height:0}
+html.shaluq-mobile .stage.mobile-rates-focus:not(.azan-priority){height:var(--mobile-bullion-height,130px);min-height:0}
 @media (orientation:portrait){html.shaluq-mobile #shaluq-opener video{object-fit:cover;object-position:center}}
 </style>
 </head>
@@ -611,6 +614,7 @@ html.shaluq-mobile .stage.mobile-rates-focus{height:var(--mobile-bullion-height,
  function close(){
   if(closed)return;closed=true;clearTimeout(timer);clearTimeout(stall);
   try{video.pause();video.removeAttribute("src");video.load();}catch(e){}
+  video.style.display='none';if(video.parentNode)video.parentNode.removeChild(video);
   window.shaluqIntroDone=true;
   document.dispatchEvent(new Event("shaluq-intro-done"));
   overlay.className='closing';
@@ -869,7 +873,7 @@ html.shaluq-mobile .stage.mobile-rates-focus{height:var(--mobile-bullion-height,
 </footer>
 </div>
 
-<audio id="azanAudio" src="azan.mp3" preload="auto"></audio>
+<!-- Azan media is created only for playback, so it never competes with the promo decoder. -->
 
 <div class="audio-controls">
  <button id="audioControl" type="button"
@@ -899,8 +903,11 @@ let prayerLocationMode='auto';
 let prayerLocationRevision=0;
 let prayerDetectionRequest=0;
 function prayerNow(){return parts(new Date(),prayerLocation.timezone)}
-function prayerLocationId(){return [prayerLocation.countryCode,prayerLocation.city,prayerLocation.latitude.toFixed(3),prayerLocation.longitude.toFixed(3)].join('|')}
+function prayerLocationId(){return locationId(prayerLocation)}
+function locationId(loc){return [loc.countryCode,loc.city,loc.latitude.toFixed(3),loc.longitude.toFixed(3)].join('|')}
+function scheduleLocationId(loc){return locationId(loc)+'|'+loc.timezone+'|'+loc.method+'|0'}
 function safePrayerZone(zone,fallback){
+ if(typeof zone!=='string'||!zone.trim())return fallback||TZ;
  try{new Intl.DateTimeFormat('en-US',{timeZone:zone}).format(new Date());return zone}catch(e){return fallback||TZ}
 }
 function prayerMethod(countryCode){return countryCode==='AE'?16:countryCode==='IN'?1:3}
@@ -939,7 +946,8 @@ function secondsOf(p){
 }
 function secTime(s){
  const m=String(s||'').match(/(\d{1,2}):(\d{2})/);
- return m?Number(m[1])*3600+Number(m[2])*60:null;
+ if(!m||Number(m[1])>23||Number(m[2])>59)return null;
+ return Number(m[1])*3600+Number(m[2])*60;
 }
 function displayTime(s){
  const m=String(s||'').match(/(\d{1,2}):(\d{2})/);
@@ -1022,101 +1030,124 @@ function updateHijri(){
  }
 }
 
-/* PRAYER DATA */
-let currentDay='',activeDate='',times={},nextTimes={};
-let lastLoad=0,prayerLoading=false;
-let tomorrowLoading=false,tomorrowRetryAfter=0;
-let lastCurrentName=null,prayerInitialized=false;
-let lastPrayerMarkup='';
-const cacheKey='shaluq-prayer-multilocation-v1';
-
+/* PRAYER DATA — date/location scoped, independent of the weekend playlist.
+   Store verified times for today, yesterday and the next two days. */
+let activeDate='',times={},prayerDays={},prayerRequests={},prayerRetryAfter={};
+let lastCurrentName=null,prayerInitialized=false,lastPrayerMarkup='';
+const cacheKey='shaluq-prayer-multilocation-v2';
+const PRAYER_RETRY_MS=20000;
 function cached(){
- try{return JSON.parse(localStorage.getItem(cacheKey)||'{}')}
+ try{const v=JSON.parse(localStorage.getItem(cacheKey)||'{}');return v&&typeof v==='object'?v:{}}
  catch(e){return {}}
 }
-function store(o){
- try{localStorage.setItem(cacheKey,JSON.stringify(o))}
- catch(e){}
+function store(o){try{localStorage.setItem(cacheKey,JSON.stringify(o))}catch(e){}}
+function validTimes(t){
+ if(!t)return false;
+ let last=-1;
+ for(const name of names){const n=secTime(t[name]);if(n===null||n<=last)return false;last=n}
+ return true;
 }
-async function fetchDay(p){
- const key=dateKey(p);
+function shiftDay(p,days){
+ const d=new Date(Date.UTC(Number(p.year),Number(p.month)-1,Number(p.day)+days));
+ return {year:String(d.getUTCFullYear()),month:pad(d.getUTCMonth()+1),day:pad(d.getUTCDate())};
+}
+/* Convert the selected city's local prayer time to an absolute timestamp.
+   This also keeps overnight countdowns correct if the local offset changes. */
+function prayerEpoch(p,time,zone){
+ const seconds=secTime(time);if(seconds===null)return null;
+ const wall=Date.UTC(Number(p.year),Number(p.month)-1,Number(p.day))+seconds*1000;
+ let guess=wall;
+ for(let i=0;i<3;i++){
+  const shown=parts(new Date(guess),zone);
+  const observed=Date.UTC(Number(shown.year),Number(shown.month)-1,Number(shown.day))+secondsOf(shown)*1000;
+  const delta=wall-observed;if(!delta)break;guess+=delta;
+ }
+ return guess;
+}
+function assembleDay(p,t,loc){
+ const epochs={};for(const name of names)epochs[name]=prayerEpoch(p,t[name],loc.timezone);
+ return {times:t,epochs};
+}
+async function fetchDay(p,loc){
+ const key=dateKey(p),cacheId=scheduleLocationId(loc)+'@'+key;
  const cache=cached();
-  const loc=prayerLocation;
-  const cacheId=prayerLocationId()+'@'+key;
-  if(cache[cacheId])return cache[cacheId];
-
-  const url=
-   `https://api.aladhan.com/v1/timings/${apiKey(p)}`+
-   `?latitude=${encodeURIComponent(loc.latitude)}`+
-   `&longitude=${encodeURIComponent(loc.longitude)}`+
-   `&method=${loc.method}&school=0`;
-
- const controller=new AbortController();
- const timeout=setTimeout(()=>controller.abort(),12000);
+ if(validTimes(cache[cacheId]))return cache[cacheId];
+ const url='https://api.aladhan.com/v1/timings/'+apiKey(p)+
+  '?latitude='+encodeURIComponent(loc.latitude)+'&longitude='+encodeURIComponent(loc.longitude)+
+  '&method='+loc.method+'&school=0';
+ const controller=typeof AbortController==='function'?new AbortController():null;
+ let timer;
  try{
-  const response=await fetch(url,{
-   cache:'no-store',signal:controller.signal
-  });
-  if(!response.ok)throw Error('Prayer service unavailable');
-  const json=await response.json();
-  if(json.code!==200||!json.data?.timings)
-   throw Error('Invalid prayer data');
-
+  const request=fetch(url,controller?{cache:'no-store',signal:controller.signal}:{cache:'no-store'})
+   .then(r=>{if(!r.ok)throw Error('Prayer service unavailable');return r.json()});
+  const json=await Promise.race([request,new Promise((_,reject)=>{
+   timer=setTimeout(()=>{if(controller)controller.abort();reject(Error('Prayer request timed out'))},12000)
+  })]);
+  if(Number(json.code)!==200||!json.data||!json.data.timings)throw Error('Invalid prayer data');
+  const returnedDate=json.data.date&&json.data.date.gregorian&&json.data.date.gregorian.date;
+  if(returnedDate&&returnedDate!==apiKey(p))throw Error('Prayer date mismatch');
   const result={};
-  for(const name of names){
-   const value=json.data.timings[name];
-   if(secTime(value)===null)throw Error('Missing prayer time');
-   result[name]=value;
-  }
-   cache[cacheId]=result;
-   /* Keep only recent cache entries so a long-running TV stays lightweight. */
-   const cacheIds=Object.keys(cache);
-   if(cacheIds.length>80){for(const old of cacheIds.slice(0,cacheIds.length-80))delete cache[old]}
-   store(cache);
-  return result;
- }finally{clearTimeout(timeout)}
+  for(const name of names)result[name]=json.data.timings[name];
+  if(!validTimes(result))throw Error('Invalid prayer times');
+  // Re-read when saving so simultaneous day requests never overwrite one another.
+  const updated=cached();updated[cacheId]=result;
+  const ids=Object.keys(updated);for(const old of ids.slice(0,Math.max(0,ids.length-80)))delete updated[old];
+  store(updated);return result;
+ }finally{clearTimeout(timer)}
 }
-function tomorrowParts(p){
- const d=new Date(Date.UTC(
-  Number(p.year),Number(p.month)-1,Number(p.day)+1
- ));
- return{
-  year:String(d.getUTCFullYear()),
-  month:pad(d.getUTCMonth()+1),
-  day:pad(d.getUTCDate())
- };
+function prayerStatus(message){
+ $('prayerStatus').textContent=message||('Source: AlAdhan · '+prayerLocation.city+' · method '+prayerLocation.method);
 }
-async function loadPrayer(){
- if(prayerLoading)return;
- prayerLoading=true;
-  const p=prayerNow();
-  const key=dateKey(p);
-  const revision=prayerLocationRevision;
- try{
-   const today=await fetchDay(p);
-   if(revision!==prayerLocationRevision||key!==dateKey(prayerNow()))return;
-  times=today;
-  activeDate=key;
-  nextTimes={};
-  lastLoad=Date.now();
-  $('prayerStatus').textContent=
-    'Source: AlAdhan · '+prayerLocation.city+' · method '+prayerLocation.method;
-  renderPrayer();
- }catch(e){
+function resetPrayerDisplay(message){
+ lastPrayerMarkup='';lastCurrentName=null;prayerInitialized=false;
+ $('prayerRows').innerHTML='<div class="notice">'+message+'</div>';
+ $('prayerStatusLabel').textContent='PRAYER TIME';
+ $('currentName').textContent='Loading…';$('currentTime').textContent='--:--';
+ $('nextName').textContent='Loading…';$('nextTime').textContent='--:--';
+ $('countdown').textContent='--:--:--';$('prayerProgress').style.width='0%';
+}
+function activatePrayerDay(p){
+ const key=dateKey(p);
+ if(activeDate!==key){
+  activeDate=key;times={};
+  resetPrayerDisplay('Loading prayer times…');
+ }
+ const today=prayerDays[key];
+ if(today){times=today.times;prayerStatus()}
+}
+function requestPrayerDay(p){
+ const key=dateKey(p),revision=prayerLocationRevision,loc=prayerLocation;
+ if(prayerDays[key]||prayerRequests[key]||Date.now()<(prayerRetryAfter[key]||0))return;
+ prayerRequests[key]=true;
+ fetchDay(p,loc).then(t=>{
   if(revision!==prayerLocationRevision)return;
-  lastLoad=Date.now();
-  $('prayerStatus').textContent=
-   'Prayer service unavailable · check connection';
-  if(!times.Fajr){
-   $('prayerRows').innerHTML=
-    '<div class="notice">Unable to load prayer times.</div>';
+  prayerDays[key]=assembleDay(p,t,loc);delete prayerRetryAfter[key];
+  const now=prayerNow();
+  activatePrayerDay(now);
+  // Refresh the next-prayer panel as soon as any adjacent day becomes available.
+  if(times.Fajr){checkAzan();renderPrayer()}
+ }).catch(()=>{
+  if(revision!==prayerLocationRevision)return;
+  prayerRetryAfter[key]=Date.now()+PRAYER_RETRY_MS;
+  if(key===dateKey(prayerNow())&&!prayerDays[key]){
+   prayerStatus('Prayer service unavailable · retrying');
+   $('prayerRows').innerHTML='<div class="notice">Waiting for today’s prayer times…</div>';
   }
-  }finally{
-   prayerLoading=false;
-   if(revision!==prayerLocationRevision)loadPrayer();
-  }
+ }).finally(()=>{if(revision===prayerLocationRevision)delete prayerRequests[key]});
 }
-
+function loadPrayer(){
+ const p=prayerNow(),key=dateKey(p);
+ activatePrayerDay(p);
+ // Exact daily records prevent Saturday/Sunday or midnight times from being reused.
+ // Load cached future data before it is needed, even on weekdays.
+ requestPrayerDay(p);
+ requestPrayerDay(shiftDay(p,-1));
+ requestPrayerDay(shiftDay(p,1));
+ requestPrayerDay(shiftDay(p,2));
+ const keep=[dateKey(shiftDay(p,-1)),key,dateKey(shiftDay(p,1)),dateKey(shiftDay(p,2))];
+ for(const old of Object.keys(prayerDays))if(keep.indexOf(old)<0)delete prayerDays[old];
+ for(const old of Object.keys(prayerRetryAfter))if(keep.indexOf(old)<0)delete prayerRetryAfter[old];
+}
 
 /* Weekend-only HD MP4 promotional playlist; no GIFs are used. */
 const slides=[...document.querySelectorAll('.slide')];
@@ -1132,7 +1163,7 @@ const promoEnable=document.createElement('button');promoEnable.textContent='PLAY
 promoEnable.onclick=function(){if(!azanPlaying&&activePromoVideo()){promoEnable.style.display='none';playHD(promoPlayer,promoSession)}};
 let slideIndex=0,slideTimer=null,slideDeadline=0;
 let promoSession=0,promoRetryTimer=null,promoWatchdog=null,promoRetries=0;
-let savedVideoPosition=0;
+let promoResumeTimer=null,mediaReleaseUntil=0;
 function isSaturday(){
  return new Intl.DateTimeFormat('en-US',{timeZone:TZ,weekday:'long'}).format(new Date())==='Saturday';
 }
@@ -1147,8 +1178,15 @@ function activePromoVideo(){
 }
 function pauseAllPromoVideos(){
  ++promoSession;
- clearTimeout(promoRetryTimer);promoRetryTimer=null;clearTimeout(promoStartTimer);clearInterval(promoWatchdog);promoEnable.style.display="none";
- promoVideos.forEach(v=>{try{v.onended=null;v.onerror=null;v.pause();v.removeAttribute("src");v.load()}catch(e){}});
+ clearTimeout(promoRetryTimer);promoRetryTimer=null;
+ clearTimeout(promoStartTimer);promoStartTimer=null;clearInterval(promoWatchdog);promoWatchdog=null;
+ clearTimeout(promoResumeTimer);promoResumeTimer=null;promoEnable.style.display='none';
+ promoVideos.forEach(v=>{
+  v.onended=null;v.onerror=null;v.style.display='none';
+  try{v.pause();if(v.hasAttribute('src')){v.removeAttribute('src');v.load()}}catch(e){}
+  // Remove the native video surface before showing the Azan image/audio on TVs.
+  if(v.parentNode)v.parentNode.removeChild(v);
+ });
 }
 function schedulePromoNext(ms){
  clearTimeout(slideTimer);
@@ -1168,13 +1206,18 @@ function retryHD(player,session){
 }
 function showSlide(i){
  if(azanPlaying||!isWeekendDubai()||window.shaluqIntroDone===false)return;
- clearTimeout(slideTimer);pauseAllPromoVideos();
+ if(Date.now()<mediaReleaseUntil){
+  clearTimeout(promoResumeTimer);
+  promoResumeTimer=setTimeout(()=>{promoResumeTimer=null;showSlide(i)},Math.max(1,mediaReleaseUntil-Date.now()));
+  return;
+ }
+ clearTimeout(slideTimer);slideTimer=null;pauseAllPromoVideos();
  slides.forEach(slide=>slide.classList.remove('active'));
  let attempts=0;while(slides[i].id==='saturday'&&!isSaturday()&&attempts<slides.length){i=(i+1)%slides.length;attempts++}
  slideIndex=i;const slide=slides[i];slide.classList.add('active');
  const source=promoSources.get(slide);
  if(!source){schedulePromoNext(Number(slide.dataset.duration)||12000);return}
- const session=promoSession;promoRetries=0;slide.appendChild(promoPlayer);
+ const session=promoSession;promoRetries=0;promoPlayer.style.display='block';slide.appendChild(promoPlayer);
  schedulePromoNext(120000);
  promoStartTimer=setTimeout(()=>{
   if(session!==promoSession||azanPlaying)return;
@@ -1187,7 +1230,7 @@ function showSlide(i){
   promoWatchdog=setInterval(()=>{if(session!==promoSession||azanPlaying)return;if(player.currentTime>previous+.12){previous=player.currentTime;lastProgress=Date.now();promoEnable.style.display='none'}if(promoEnable.style.display==='block')return;if(Date.now()-lastProgress>12000){lastProgress=Date.now();retryHD(player,session)}},2000);
  },1000);
 }
-function nextSlide(){if(!azanPlaying&&isWeekendDubai())showSlide((slideIndex+1)%slides.length)}
+function nextSlide(){clearTimeout(slideTimer);slideTimer=null;if(!azanPlaying&&isWeekendDubai())showSlide((slideIndex+1)%slides.length)}
 $('skip').addEventListener('click',nextSlide);
 
 /* Dubai weekday/weekend switching: rates in the small panel on weekdays,
@@ -1200,17 +1243,19 @@ function updateDisplayMode(){
  if(lastDisplayMode===mode)return;
  const priorWeekend=lastDisplayMode&&lastDisplayMode.indexOf('weekend')===0;
  lastDisplayMode=mode;
- if(!weekend){
+ if(!weekend||azanPlaying){
   clearTimeout(slideTimer);slideTimer=null;
   pauseAllPromoVideos();
   slides.forEach(slide=>slide.classList.remove('active'));
- }else if(!priorWeekend&&!azanPlaying){
+ }else if(!priorWeekend){
   showSlide(0);
  }
- $('ratesEmbed').style.display=weekend?'none':'block';
+ $('ratesEmbed').style.display=(weekend||azanPlaying)?'none':'block';
  $('marketArea').style.display=showMarket?'grid':'none';
  $('gramRates').style.display=showMarket?'none':'grid';
- $('skip').style.display=weekend?'':'none';
+ $('skip').style.display=weekend&&!azanPlaying?'':'none';
+ $('stage').classList.toggle('azan-priority',azanPlaying);
+ fitRatesFrame();
  const marketPanel=$('marketArea').closest('.panel');
  const title=marketPanel.querySelector('.panel-title');
  const tag=marketPanel.querySelector('.panel-tag');
@@ -1306,17 +1351,14 @@ const AZAN_COOLDOWN_MS=10*60*1000;
 const AZAN_LOCK_KEY='shaluq-azan-lock-v3';
 const AZAN_COMPLETE_KEY='shaluq-azan-complete-v3';
 const AZAN_AUDIO_SRC='azan.mp3';
-const audioPlaceholder=$('azanAudio');
-/* Remove the permanent audio player. Tizen sometimes restarts a completed
-   media element after seeking it to zero. Every session gets a fresh element. */
-if(audioPlaceholder){audioPlaceholder.pause();audioPlaceholder.removeAttribute('src');audioPlaceholder.load();audioPlaceholder.remove();}
+/* Use a fresh audio element each session to avoid Samsung's completed-media replay bug. */
 let azanAudio=null;
 let audioEnabled=true;
 try{const saved=localStorage.getItem(AZAN_PREF);audioEnabled=saved===null?true:saved==='true';}catch(e){}
 let azanPlaying=false,azanBlocked=false,azanTimer=null;
-let savedSlideRemaining=1000,pausedForAzan=false;
+let azanStartTimer=null,azanWatchdog=null;
 let azanMode=null,azanAttempt=0,testPrayerIndex=0;
-let activePrayerKey=null,azanStopping=false,lastAudioStop=0;
+let activePrayerKey=null,azanStopping=false;
 let memoryLocks={},completedPrayers={};
 let imageRequest=0;
 function readJSON(key){try{const v=JSON.parse(localStorage.getItem(key)||'{}');return v&&typeof v==='object'?v:{}}catch(e){return {}}}
@@ -1330,9 +1372,10 @@ function setPrayerBackground(prayer){
  const overlay=$('azanOverlay'),bg=$('azanBackground');
  const file=AZAN_IMAGES[prayer]||AZAN_IMAGES.Dhuhr;
  const request=++imageRequest;
- overlay.classList.remove('active','ending','image-missing');
+ overlay.classList.remove('active','ending');overlay.classList.add('image-missing');
  bg.style.animation='none';bg.style.backgroundImage='url("'+file+'")';
- $('azanLiveLabel').textContent=prayer+' Prayer · '+(AZAN_ARABIC[prayer]||'');
+ const time=times[prayer];
+ $('azanLiveLabel').textContent=prayer+' Prayer · '+(AZAN_ARABIC[prayer]||'')+(time?' · '+displayTime(time):'');
  overlay.setAttribute('aria-label',prayer+' prayer Azan');
  const check=new Image();
  check.onload=()=>{if(request===imageRequest)overlay.classList.remove('image-missing')};
@@ -1344,7 +1387,7 @@ function playedAzans(){return readJSON(AZAN_PLAYED)}
 function markPlayed(key){const v=playedAzans();v[key]=true;const keys=Object.keys(v).sort();while(keys.length>35)delete v[keys.shift()];writeJSON(AZAN_PLAYED,v)}
 function updateAudioButton(){
  const b=$('audioControl');b.className=!audioEnabled?'off':azanBlocked?'blocked':'';
- b.textContent=audioEnabled?'🔊 AZAN':'🔇 AZAN';
+ b.textContent=audioEnabled?(azanBlocked?'⚠ AZAN':'🔊 AZAN'):'🔇 AZAN';
  b.title=!audioEnabled?'Azan OFF — click to enable':azanBlocked?'Azan ON — sound was blocked':'Azan ON — click to disable';
  b.setAttribute('aria-pressed',String(audioEnabled));
 }
@@ -1353,7 +1396,7 @@ function showNotice(message){$('azanNotice').textContent=message;$('azanNotice')
 function destroyAzanAudio(){
  const old=azanAudio;azanAudio=null;
  if(!old)return;
- old.onended=null;old.onerror=null;old.ontimeupdate=null;old.onplay=null;
+ old.onended=null;old.onerror=null;old.ontimeupdate=null;old.onplay=null;old.onplaying=null;
  try{old.pause()}catch(e){}
  /* Important: do NOT seek a completed Samsung audio element to 0. */
  try{old.removeAttribute('src')}catch(e){}
@@ -1361,157 +1404,163 @@ function destroyAzanAudio(){
  try{old.remove()}catch(e){}
 }
 function stopAzan(success=true){
- if(azanStopping)return;
+ if(azanStopping||!azanPlaying)return;
  azanStopping=true;
- const finishedKey=activePrayerKey;
- const wasScheduled=azanPlaying&&azanMode==='scheduled';
+ const finishedKey=activePrayerKey,wasScheduled=azanMode==='scheduled';
  ++azanAttempt;
- clearTimeout(azanTimer);azanTimer=null;
- /* Commit the lock before the browser can dispatch any late media event. */
- if(wasScheduled&&finishedKey){if(success){lockPrayer(finishedKey);completePrayer(finishedKey);markPlayed(finishedKey)}else{const until=Date.now()+30000;memoryLocks[finishedKey]=until;const v=readJSON(AZAN_LOCK_KEY);v[finishedKey]=until;writeJSON(AZAN_LOCK_KEY,v)}}
- azanPlaying=false;azanMode=null;activePrayerKey=null;lastAudioStop=success?Date.now():0;
- destroyAzanAudio();
- ++imageRequest;
- $('azanOverlay').classList.remove('active','ending');
- if(pausedForAzan){
-  pausedForAzan=false;
-  clearTimeout(slideTimer);slideTimer=null;
-  if(isWeekendDubai())showSlide(slideIndex);
-
+ clearTimeout(azanStartTimer);azanStartTimer=null;
+ clearTimeout(azanTimer);azanTimer=null;clearInterval(azanWatchdog);azanWatchdog=null;
+ if(wasScheduled&&finishedKey){
+  if(success){lockPrayer(finishedKey);completePrayer(finishedKey);markPlayed(finishedKey)}
+  else{const until=Date.now()+30000;memoryLocks[finishedKey]=until;const v=readJSON(AZAN_LOCK_KEY);v[finishedKey]=until;writeJSON(AZAN_LOCK_KEY,v)}
  }
+ destroyAzanAudio();
+ azanPlaying=false;azanMode=null;activePrayerKey=null;++imageRequest;
+ $('azanOverlay').classList.remove('active','ending');
+ $('stage').classList.remove('azan-priority');
+ // Release the audio decoder before starting another MP4.
+ mediaReleaseUntil=Date.now()+1000;
  updateTestButtons();azanStopping=false;
  updateDisplayMode();
- if(isWeekendDubai()&&!slideTimer)showSlide(0);
+ if(isWeekendDubai())showSlide(slideIndex);
 }
 function pauseForAzan(){
- pausedForAzan=true;savedSlideRemaining=Math.max(1000,slideDeadline-Date.now());
  clearTimeout(slideTimer);slideTimer=null;
+ $('stage').classList.add('azan-priority');
  pauseAllPromoVideos();
+ const opener=$('shaluq-opener-skip');
+ if(window.shaluqIntroDone===false&&opener)opener.click();
 }
-function playAzan(prayer,isTest=false){
+function playAzan(prayer,isTest=false,userGesture=false,ignoreRetryLock=false){
  if(azanPlaying||azanStopping||(!isTest&&!audioEnabled))return false;
-const prayerKey=prayerLocationId()+'-'+dateKey(prayerNow())+'-'+prayer;
- if(!isTest){
-  if(prayerIsLocked(prayerKey)||prayerCompleted(prayerKey)||playedAzans()[prayerKey])return false;
-  if(Date.now()-lastAudioStop<AZAN_COOLDOWN_MS)return false;
-  // Record completion only after successful playback or explicit stop.
- }
+ const prayerKey=prayerLocationId()+'-'+dateKey(prayerNow())+'-'+prayer;
+ if(!isTest&&(prayerCompleted(prayerKey)||playedAzans()[prayerKey]||(!ignoreRetryLock&&prayerIsLocked(prayerKey))))return false;
  const attempt=++azanAttempt;
  azanPlaying=true;azanMode=isTest?'test':'scheduled';activePrayerKey=isTest?null:prayerKey;
+ pauseForAzan();
  setPrayerBackground(prayer);
  $('azanTitle').textContent=isTest?'AZAN TEST':'AZAN NOW';
  $('azanPrayer').textContent=prayer+' Prayer';
-$('azanMessage').textContent=isTest?'Manual Audio Test · '+prayerLocation.city:prayerLocation.city+', '+prayerLocation.country;
- if(window.shaluqIntroDone===false){$("shaluq-opener-skip").click();}
- pauseForAzan();$('azanOverlay').classList.add('active');updateTestButtons();
- updateDisplayMode();
- /* Create a fresh media element for each playback, preventing Tizen's
-    completed element from seeking/restarting by itself. */
- const player=document.createElement('audio');
- player.preload='auto';player.autoplay=false;player.loop=false;
- player.src=AZAN_AUDIO_SRC;player.muted=false;player.volume=1;
- player.style.display='none';document.body.appendChild(player);azanAudio=player;
- function valid(){return attempt===azanAttempt&&azanPlaying&&azanAudio===player}
- player.onended=()=>{if(valid())stopAzan()};
- player.onerror=()=>{if(valid()){azanBlocked=true;updateAudioButton();showNotice('Unable to play azan.mp3. Retrying.');stopAzan(false)}};
- /* Backup completion detection: some Samsung Tizen browsers delay ended. */
- player.ontimeupdate=()=>{
-  if(!valid())return;
-  const d=player.duration,t=player.currentTime;
-  if(Number.isFinite(d)&&d>0&&t>=d-0.35)stopAzan();
- };
- player.onplay=()=>{if(!valid()){try{player.pause()}catch(e){}}};
- azanTimer=setTimeout(()=>{if(valid())stopAzan(false)},AZAN_MAX_MS);
- setTimeout(()=>{if(valid()&&player.currentTime<0.2){azanBlocked=true;updateAudioButton();stopAzan(false)}},15000);
- let promise;
- try{promise=player.play()}catch(e){azanBlocked=true;updateAudioButton();showNotice('Azan playback failed: '+e.message);stopAzan(false);return false}
- if(promise&&promise.then){promise.then(()=>{if(!valid())return;azanBlocked=false;updateAudioButton();if(isTest)showNotice('Azan test is playing through the TV.')}).catch(()=>{if(!valid())return;azanBlocked=true;updateAudioButton();showNotice('Audio blocked by TV browser. Use TEST AZAN to enable audio.');stopAzan(false)})}
+ $('azanMessage').textContent=(isTest?'Manual Audio Test · ':'')+prayerLocation.city+', '+prayerLocation.country;
+ $('azanOverlay').classList.add('active');updateTestButtons();updateDisplayMode();
+ function start(){
+  if(attempt!==azanAttempt||!azanPlaying)return;
+  const player=document.createElement('audio');
+  player.preload='auto';player.autoplay=false;player.loop=false;
+  player.muted=false;player.volume=1;
+  player.style.display='none';document.body.appendChild(player);azanAudio=player;
+  function valid(){return attempt===azanAttempt&&azanPlaying&&azanAudio===player}
+  function failed(message){
+   if(!valid())return;
+   azanBlocked=true;updateAudioButton();showNotice(message);stopAzan(false);
+  }
+  player.onended=()=>{if(valid())stopAzan(true)};
+  player.onerror=()=>failed('Unable to play azan.mp3 · check the file or connection.');
+  player.ontimeupdate=()=>{
+   if(!valid())return;
+   const d=player.duration,t=player.currentTime;
+   if(Number.isFinite(d)&&d>0&&t>0&&t>=d-0.15)stopAzan(true);
+  };
+  player.onplay=()=>{if(!valid()){try{player.pause()}catch(e){}}};
+  player.onplaying=()=>{if(valid()){azanBlocked=false;updateAudioButton()}};
+  azanTimer=setTimeout(()=>{if(valid())failed('Azan playback timed out.')},AZAN_MAX_MS);
+  let lastPosition=0,lastProgress=Date.now();
+  azanWatchdog=setInterval(()=>{
+   if(!valid())return;
+   if(player.currentTime>lastPosition+0.05){
+    lastPosition=player.currentTime;lastProgress=Date.now();azanBlocked=false;updateAudioButton();
+   }else if(Date.now()-lastProgress>20000)failed('Azan audio stalled · retrying when due.');
+  },2000);
+  function rejected(e){
+   failed(e&&e.name==='NotAllowedError'?
+    'TV browser blocked sound · press TEST AZAN to enable audio.':
+    'Azan audio could not start · retrying when due.');
+  }
+  try{
+   player.src=AZAN_AUDIO_SRC;
+   const promise=player.play();
+   if(promise&&promise.then)promise.then(()=>{
+    if(!valid())return;azanBlocked=false;updateAudioButton();
+    if(isTest)showNotice('Azan test is playing through the TV.');
+   }).catch(rejected);
+  }catch(e){rejected(e)}
+ }
+ // Scheduled playback waits briefly for the released TV decoder. Manual testing
+ // must call play() in the actual click event to satisfy browser autoplay rules.
+ if(userGesture)start();
+ else azanStartTimer=setTimeout(start,1200);
  return true;
+}
+function duePrayer(ignoreRetryLock=false){
+ if(!audioEnabled)return null;
+ const p=prayerNow(),key=dateKey(p);
+ const today=prayerDays[key];
+ if(!today||key!==activeDate)return null;
+ const now=Date.now();
+ for(const prayer of names){
+  const difference=(now-today.epochs[prayer])/1000;
+  if(difference<0||difference>AZAN_GRACE)continue;
+  const id=prayerLocationId()+'-'+key+'-'+prayer;
+  if(playedAzans()[id]||prayerCompleted(id)||(!ignoreRetryLock&&prayerIsLocked(id)))continue;
+  return prayer;
+ }
+ return null;
 }
 $('audioControl').addEventListener('click',()=>{
  audioEnabled=!audioEnabled;saveAzanPreference();
- if(!audioEnabled){if(azanPlaying&&azanMode==='scheduled')stopAzan();azanBlocked=false;showNotice('Scheduled Azan switched OFF.')}
- else{azanBlocked=false;showNotice('Scheduled Azan switched ON.')}
+ if(!audioEnabled){if(azanPlaying&&azanMode==='scheduled')stopAzan(true);azanBlocked=false;showNotice('Scheduled Azan switched OFF.')}
+ else{
+  azanBlocked=false;showNotice('Scheduled Azan switched ON.');
+  const prayer=duePrayer(true);if(prayer&&!azanPlaying)playAzan(prayer,false,true,true);
+ }
  updateAudioButton();
 });
 $('testAzan').addEventListener('click',()=>{
  if(azanPlaying)return;
+ // If a real prayer is due, a user gesture retries that prayer rather than playing twice.
+ const due=duePrayer(true);
+ if(due){playAzan(due,false,true,true);return}
  const prayer=names[testPrayerIndex%names.length];testPrayerIndex++;
- playAzan(prayer,true);
+ playAzan(prayer,true,true);
 });
-$('stopAzan').addEventListener('click',()=>{if(!azanPlaying)return;stopAzan();showNotice('Azan stopped. Dashboard resumed.')});
+$('stopAzan').addEventListener('click',()=>{if(!azanPlaying)return;stopAzan(true);showNotice('Azan stopped. Dashboard resumed.')});
 function checkAzan(){
- if(!times.Fajr||!audioEnabled||azanPlaying||azanStopping)return;
- const p=prayerNow();if(dateKey(p)!==activeDate)return;
- const now=secondsOf(p);
- for(const prayer of names){
-  const at=secTime(times[prayer]);if(at===null)continue;
-  const difference=now-at;if(difference<0||difference>AZAN_GRACE)continue;
-  const key=prayerLocationId()+'-'+dateKey(p)+'-'+prayer;
-  if(playedAzans()[key]||prayerCompleted(key)||prayerIsLocked(key))continue;
-  if(playAzan(prayer,false))break;
+ if(azanStopping||!audioEnabled)return;
+ const prayer=duePrayer();if(!prayer)return;
+ if(azanPlaying){
+  if(azanMode!=='test')return;
+  stopAzan(true); // A test must never prevent an actual scheduled prayer.
  }
+ playAzan(prayer,false);
 }
 
 /* PRAYER DISPLAY */
 function renderPrayer(){
- if(!times.Fajr)return;
- const p=prayerNow();
- if(dateKey(p)!==activeDate)return;
- const now=secondsOf(p);
-
- const current=[...names].reverse()
-  .find(n=>secTime(times[n])<=now)||null;
- const next=names.find(n=>secTime(times[n])>now)||null;
-
- let nextName,nextTime,remaining,progress=0;
+ const p=prayerNow(),key=dateKey(p),today=prayerDays[key];
+ if(key!==activeDate||!today)return;
+ const now=Date.now();
+ const current=names.slice().reverse().find(n=>today.epochs[n]<=now)||null;
+ const next=names.find(n=>today.epochs[n]>now)||null;
+ const yesterday=prayerDays[dateKey(shiftDay(p,-1))];
+ const tomorrow=prayerDays[dateKey(shiftDay(p,1))];
  const currentName=current||'Isha (Previous Day)';
- const currentTime=current?times[current]:null;
-
- // Show CURRENT PRAYER only during the first 30 minutes after its start.
- // Thereafter label it PREVIOUS PRAYER until the next prayer begins.
- const currentStart=current?secTime(times[current]):null;
- const isCurrentHour=currentStart!==null&&now-currentStart<1800;
+ const currentTime=current?today.times[current]:(yesterday?yesterday.times.Isha:null);
+ const currentStart=current?today.epochs[current]:(yesterday?yesterday.epochs.Isha:null);
+ const isCurrentHour=currentStart!==null&&now-currentStart<1800000;
  $('prayerStatusLabel').textContent=isCurrentHour?'CURRENT PRAYER':'PREVIOUS PRAYER';
-
- if(next){
-  nextName=next;
-  nextTime=times[next];
-  remaining=secTime(nextTime)-now;
-  const previous=current?secTime(times[current]):0;
-  const total=secTime(nextTime)-previous;
-  progress=total>0?(now-previous)/total*100:0;
- }else{
-  nextName='Fajr (Tomorrow)';
-  nextTime=nextTimes.Fajr||null;
-  remaining=nextTime
-   ?86400-now+secTime(nextTime):null;
-  const previous=secTime(times.Isha);
-  const total=nextTime
-   ?86400+secTime(nextTime)-previous:0;
-  progress=total>0?(now-previous)/total*100:0;
-
-  if(
-   !nextTimes.Fajr&&!tomorrowLoading&&
-   Date.now()>=tomorrowRetryAfter
-  ){
-   tomorrowLoading=true;
-   const revision=prayerLocationRevision;
-   fetchDay(tomorrowParts(p))
-    .then(x=>{if(revision===prayerLocationRevision){nextTimes=x;renderPrayer()}})
-    .catch(()=>{
-     tomorrowRetryAfter=Date.now()+60000;
-    })
-    .finally(()=>{tomorrowLoading=false});
-  }
- }
+ const nextName=next||'Fajr (Tomorrow)';
+ const nextTime=next?today.times[next]:(tomorrow?tomorrow.times.Fajr:null);
+ const nextStart=next?today.epochs[next]:(tomorrow?tomorrow.epochs.Fajr:null);
+ const remaining=nextStart===null?null:Math.max(0,Math.ceil((nextStart-now)/1000));
+ const total=currentStart!==null&&nextStart!==null?nextStart-currentStart:0;
+ const progress=total>0?(now-currentStart)/total*100:0;
 
  $('currentName').textContent=currentName;
  $('currentTime').textContent=currentTime
   ?displayTime(currentTime):'--:--';
 
  const markup=names.map(n=>`
-  <div class="prayer-row ${n===current?'current':''}">
+  <div class="prayer-row ${n===current&&isCurrentHour?'current':''}">
    <span>${n}</span>
    <strong>${displayTime(times[n])}</strong>
   </div>
@@ -1558,19 +1607,14 @@ function applyPrayerLocation(location,mode){
  const next={...location,latitude:Number(location.latitude),longitude:Number(location.longitude)};
  next.timezone=safePrayerZone(next.timezone,TZ);
  next.method=Number(next.method)||3;
- const changed=prayerLocationId()!==[next.countryCode,next.city,next.latitude.toFixed(3),next.longitude.toFixed(3)].join('|')||prayerLocation.timezone!==next.timezone;
+ const changed=scheduleLocationId(prayerLocation)!==scheduleLocationId(next);
  prayerLocationMode=mode;
  if(changed){
-  if(azanPlaying)stopAzan();
+  if(azanPlaying)stopAzan(false);
   prayerLocation=next;
   prayerLocationRevision++;
-  times={};nextTimes={};activeDate='';currentDay='';lastLoad=0;
-  tomorrowRetryAfter=0;tomorrowLoading=false;
-  lastPrayerMarkup='';lastCurrentName=null;prayerInitialized=false;
-  $('prayerRows').innerHTML='<div class="notice">Loading local prayer times…</div>';
-  $('currentName').textContent='Loading…';$('currentTime').textContent='--:--';
-  $('nextName').textContent='Loading…';$('nextTime').textContent='--:--';
-  $('countdown').textContent='--:--:--';
+  times={};prayerDays={};prayerRequests={};prayerRetryAfter={};activeDate='';
+  resetPrayerDisplay('Loading local prayer times…');
   lastHeaderDate='';
   updateHeader();
   updateHijri();
@@ -1602,7 +1646,7 @@ async function detectPrayerLocation(){
    const country=String(data.country||'').trim();
    const city=String(data.city||'').trim()||country||'Your Location';
    const zone=data.timezone&&data.timezone.id;
-   detected={city,country,countryCode:code||'OTHER',latitude:Number(data.latitude),longitude:Number(data.longitude),timezone:safePrayerZone(zone,TZ),method:prayerMethod(code)};
+   detected=code==='AE'&&/dubai/i.test(city)?{...PRAYER_PRESETS.dubai}:{city,country,countryCode:code||'OTHER',latitude:Number(data.latitude),longitude:Number(data.longitude),timezone:safePrayerZone(zone,TZ),method:prayerMethod(code)};
   }
  }catch(e){}
  if(!detected){
@@ -1861,36 +1905,31 @@ window.addEventListener('resize',fitRatesFrame);setInterval(fitRatesFrame,5000);
  });
  refresh();
 })();
-/* INITIALIZE */
-fitRatesFrame();
-updateHeader();
-initializePrayerLocation();
-updateAudioButton();
-updateTestButtons();
-updateDisplayMode();
-document.addEventListener("shaluq-intro-done",()=>{if(!azanPlaying&&isWeekendDubai())showSlide(0);});
-loadNews();
-
-function dashboardTick(){
- updateHeader();
- updateDisplayMode();
- const p=prayerNow();
- const key=dateKey(p);
- if(key!==currentDay){
-  currentDay=key;
-  loadPrayer();
- }
- if(Date.now()-lastLoad>15*60*1000){
-  lastLoad=Date.now();
-  loadPrayer();
- }
- if(times.Fajr){
-  renderPrayer();
-  checkAzan();
- }
+/* INITIALIZE — prayer scheduling runs independently of market and promo scripts. */
+function safeDashboardStep(fn){try{fn()}catch(e){if(window.console&&console.warn)console.warn('Shaluq dashboard:',e)}}
+function prayerTick(){
+ safeDashboardStep(loadPrayer);
+ safeDashboardStep(checkAzan);
+ safeDashboardStep(renderPrayer);
 }
+function dashboardTick(){
+ safeDashboardStep(updateHeader);
+ safeDashboardStep(updateDisplayMode);
+}
+safeDashboardStep(initializePrayerLocation);
+safeDashboardStep(updateAudioButton);
+safeDashboardStep(updateTestButtons);
+prayerTick();
 dashboardTick();
+safeDashboardStep(fitRatesFrame);
+document.addEventListener('shaluq-intro-done',()=>{if(!azanPlaying&&isWeekendDubai())showSlide(0)});
+setInterval(prayerTick,1000);
 setInterval(dashboardTick,1000);
+// Recheck after sleep, background throttling, reconnect or TV wakeup.
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){prayerTick();dashboardTick()}});
+window.addEventListener('pageshow',()=>{prayerTick();dashboardTick()});
+window.addEventListener('online',()=>{prayerRetryAfter={};prayerTick()});
+loadNews();
 
 setInterval(()=>{
  if(!newsItems.length)return;
