@@ -913,10 +913,17 @@ function safePrayerZone(zone,fallback){
 function prayerMethod(countryCode){return countryCode==='AE'?16:countryCode==='IN'?1:3}
 
 const names=['Fajr','Dhuhr','Asr','Maghrib','Isha'];
-const AZAN_IMAGES={
- Fajr:'azan-fajr.png',Dhuhr:'azan-dhuhr.png',Asr:'azan-asr.png',
- Maghrib:'azan-maghrib.png',Isha:'azan-isha.png'
-};
+// Five original illustrated scenes using the dashboard's gold palette.
+const AZAN_IMAGES=Object.fromEntries(names.map((name,i)=>{
+ const palettes=[['#10172d','#68618c','#e7ae78'],['#277594','#8ec6d5','#fff0bd'],['#61567f','#d09983','#f5cb83'],['#392445','#be6552','#ffb65f'],['#080e26','#26345b','#55518a']];
+ const [top,mid,low]=palettes[i];
+ const stars=Array.from({length:i===0||i===4?90:15},(_,j)=>'<circle cx="'+((j*137+83)%1600)+'" cy="'+((j*79+31)%390)+'" r="1.8" fill="#fff1c9" opacity=".8"/>').join('');
+ const arches=Array.from({length:9},(_,j)=>{const x=430+j*83;return '<path d="M'+x+' 627 v-65 q0 -22 24 -36 q24 14 24 36 v65Z" fill="url(#win)" stroke="#e3bc70" stroke-width="2"/>'}).join('');
+ const tower=x=>'<g fill="#282330" stroke="#b99559" stroke-width="3"><path d="M'+x+' 650 l12 -300 h24 l12 300Z"/><path d="M'+(x+5)+' 350 h38 l-5 -15 h-28Z"/><path d="M'+(x+11)+' 335 v-38 q13 -28 26 0 v38Z"/><path d="M'+(x+7)+' 298 q17 -20 17 -42 q0 22 17 42Z"/></g>';
+ const orb=i===0||i===4?'<path d="M1120 192a39 39 0 1 0 39 57 35 35 0 0 1 -39 -57Z" fill="#ffe7ae"/>':'<circle cx="1120" cy="235" r="38" fill="#ffdf9b"/>';
+ const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900"><defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="'+top+'"/><stop offset=".58" stop-color="'+mid+'"/><stop offset="1" stop-color="'+low+'"/></linearGradient><radialGradient id="halo"><stop stop-color="#ffe3a0" stop-opacity=".8"/><stop offset="1" stop-color="#ffe3a0" stop-opacity="0"/></radialGradient><linearGradient id="win" x2="0" y2="1"><stop stop-color="#ffe5a0"/><stop offset="1" stop-color="#92602d"/></linearGradient><pattern id="tile" width="48" height="48" patternUnits="userSpaceOnUse"><path d="M24 0L48 24 24 48 0 24Z" fill="none" stroke="#e7be74" stroke-opacity=".22"/></pattern></defs><path fill="url(#sky)" d="M0 0h1600v900H0z"/>'+stars+'<circle cx="1120" cy="235" r="210" fill="url(#halo)"/>'+orb+'<path d="M0 520 Q170 440 360 514 T760 490 T1150 505 T1600 470 V900H0Z" fill="'+top+'" opacity=".46"/>'+tower(265)+tower(1245)+'<path d="M400 650 V495 H1200 V650Z" fill="#302734" stroke="#ba9558" stroke-width="3"/><path d="M575 500 Q580 400 800 315 Q1020 400 1025 500Z" fill="#403445" stroke="#d4ad69" stroke-width="4"/><path d="M800 315 V287" stroke="#e8c376" stroke-width="4"/>'+arches+'<path d="M0 650H1600V900H0Z" fill="#17131e"/><path d="M0 650H1600V900H0Z" fill="url(#tile)"/><path d="M0 651H1600" stroke="#e2b96e" stroke-width="3"/></svg>';
+ return [name,'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg)];
+}));
 const AZAN_ARABIC={
  Fajr:'صلاة الفجر',Dhuhr:'صلاة الظهر',Asr:'صلاة العصر',
  Maghrib:'صلاة المغرب',Isha:'صلاة العشاء'
@@ -1368,6 +1375,11 @@ function prayerIsLocked(key){return Date.now()<getPrayerLock(key)}
 function lockPrayer(key){if(!key)return;const until=Date.now()+AZAN_COOLDOWN_MS;memoryLocks[key]=until;const v=readJSON(AZAN_LOCK_KEY);v[key]=until;for(const k of Object.keys(v)){if(Number(v[k])<Date.now()-86400000)delete v[k]}writeJSON(AZAN_LOCK_KEY,v)}
 function prayerCompleted(key){return !!completedPrayers[key]||!!readJSON(AZAN_COMPLETE_KEY)[key]}
 function completePrayer(key){if(!key)return;completedPrayers[key]=true;const v=readJSON(AZAN_COMPLETE_KEY);v[key]=true;const keys=Object.keys(v).sort();while(keys.length>35)delete v[keys.shift()];writeJSON(AZAN_COMPLETE_KEY,v)}
+function prayerDisplayName(name,epoch){
+ if(name!=='Dhuhr'||!Number.isFinite(epoch))return name;
+ const day=new Intl.DateTimeFormat('en-US',{timeZone:prayerLocation.timezone,weekday:'short'}).format(new Date(epoch));
+ return day==='Fri'?'Jummah':name;
+}
 function setPrayerBackground(prayer){
  const overlay=$('azanOverlay'),bg=$('azanBackground');
  const file=AZAN_IMAGES[prayer]||AZAN_IMAGES.Dhuhr;
@@ -1375,7 +1387,8 @@ function setPrayerBackground(prayer){
  overlay.classList.remove('active','ending');overlay.classList.add('image-missing');
  bg.style.animation='none';bg.style.backgroundImage='url("'+file+'")';
  const time=times[prayer];
- $('azanLiveLabel').textContent=prayer+' Prayer · '+(AZAN_ARABIC[prayer]||'')+(time?' · '+displayTime(time):'');
+ const label=prayerDisplayName(prayer,prayerDays[activeDate]?.epochs[prayer]);
+ $('azanLiveLabel').textContent=label+' Prayer · '+(label==='Jummah'?'صلاة الجمعة':AZAN_ARABIC[prayer]||'')+(time?' · '+displayTime(time):'');
  overlay.setAttribute('aria-label',prayer+' prayer Azan');
  const check=new Image();
  check.onload=()=>{if(request===imageRequest)overlay.classList.remove('image-missing')};
@@ -1440,7 +1453,7 @@ function playAzan(prayer,isTest=false,userGesture=false,ignoreRetryLock=false){
  pauseForAzan();
  setPrayerBackground(prayer);
  $('azanTitle').textContent=isTest?'AZAN TEST':'AZAN NOW';
- $('azanPrayer').textContent=prayer+' Prayer';
+ $('azanPrayer').textContent=prayerDisplayName(prayer,prayerDays[activeDate]?.epochs[prayer])+' Prayer';
  $('azanMessage').textContent=(isTest?'Manual Audio Test · ':'')+prayerLocation.city+', '+prayerLocation.country;
  $('azanOverlay').classList.add('active');updateTestButtons();updateDisplayMode();
  function start(){
@@ -1555,13 +1568,13 @@ function renderPrayer(){
  const total=currentStart!==null&&nextStart!==null?nextStart-currentStart:0;
  const progress=total>0?(now-currentStart)/total*100:0;
 
- $('currentName').textContent=currentName;
+ $('currentName').textContent=current?prayerDisplayName(current,today.epochs[current]):currentName;
  $('currentTime').textContent=currentTime
   ?displayTime(currentTime):'--:--';
 
  const markup=names.map(n=>`
   <div class="prayer-row ${n===current&&isCurrentHour?'current':''}">
-   <span>${n}</span>
+   <span>${prayerDisplayName(n,today.epochs[n])}</span>
    <strong>${displayTime(times[n])}</strong>
   </div>
  `).join('');
@@ -1580,7 +1593,7 @@ function renderPrayer(){
  lastCurrentName=currentName;
  prayerInitialized=true;
 
- $('nextName').textContent=nextName;
+ $('nextName').textContent=next?prayerDisplayName(next,today.epochs[next]):nextName;
  $('nextTime').textContent=nextTime
   ?displayTime(nextTime):'--:--';
  $('countdown').textContent=remaining===null
