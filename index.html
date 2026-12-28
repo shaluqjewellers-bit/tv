@@ -598,6 +598,66 @@ html.shaluq-mobile header .logo{grid-column:1/-1;justify-self:center;width:min(2
 html.shaluq-mobile header .clock{grid-column:1/-1;text-align:center;justify-self:stretch}
 html.shaluq-mobile .stage.mobile-rates-focus:not(.azan-priority){height:var(--mobile-bullion-height,130px);min-height:0}
 @media (orientation:portrait){html.shaluq-mobile #shaluq-opener video{object-fit:cover;object-position:center}}
+#prayerAdvance{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:9999;display:none;align-items:center;gap:16px;padding:12px 20px;min-width:min(360px,94vw);max-width:94vw;border:1px solid #d9ad56;border-radius:14px;background:linear-gradient(120deg,#161b26f5,#392a14f5);color:#ffe6ad;box-shadow:0 8px 28px #0008;font-family:Manrope,Arial,sans-serif;pointer-events:none;overflow:hidden}#prayerAdvance.visible{display:flex}#prayerAdvance .advanceNumber{font-size:32px;font-weight:800;font-variant-numeric:tabular-nums}#prayerAdvance small{display:block;color:#d4bd89;font-size:11px;letter-spacing:1.4px}#prayerAdvance .advanceBar{position:absolute;bottom:0;left:0;height:3px;background:#efc46e;width:100%;transition:width .25s linear}
+
+/* Synchronized gold highlights while the Azan scene is visible */
+.azan-live-label,.azan-overlay .azan-prayer,.azan-overlay .azan-title{
+ color:#ffe2a0;
+ background-image:linear-gradient(105deg,#c48b31 0%,#ffe5a1 32%,#fff9df 45%,#e4ad4b 58%,#c48b31 100%);
+ background-size:250% 100%;
+ -webkit-background-clip:text;background-clip:text;
+ -webkit-text-fill-color:transparent;
+ text-shadow:none;
+}
+.azan-live-label{background-color:#15100c;border-radius:30px}
+.azan-overlay.active .azan-live-label,.azan-overlay.active .azan-prayer,.azan-overlay.active .azan-title{
+ animation:shaluqGoldGloss 3s linear infinite;
+ filter:drop-shadow(0 0 5px #dba94d66);
+}
+@keyframes shaluqGoldGloss{from{background-position:100% 50%}to{background-position:0% 50%}}
+.mosque-flares{position:absolute;inset:0;pointer-events:none;z-index:2;overflow:hidden}
+.mosque-flare{position:absolute;width:clamp(32px,6vw,100px);aspect-ratio:1;transform:translate(-50%,-50%);background:radial-gradient(circle,#fff6d9 0%,#ffdf8cbb 8%,#eab24c44 26%,transparent 70%);opacity:.5}
+.mosque-flare::after{content:"";position:absolute;inset:0;background:linear-gradient(0deg,transparent 48%,#fff1b9aa 50%,transparent 52%),linear-gradient(90deg,transparent 48%,#fff1b9aa 50%,transparent 52%)}
+.azan-overlay.active .mosque-flare{animation:shaluqFlare 3s ease-in-out infinite}
+@keyframes shaluqFlare{0%,100%{opacity:.25;transform:translate(-50%,-50%) scale(.75)}50%{opacity:.95;transform:translate(-50%,-50%) scale(1.15)}}
+@media(prefers-reduced-motion:reduce){.azan-overlay.active .mosque-flare,.azan-overlay.active .azan-live-label,.azan-overlay.active .azan-prayer,.azan-overlay.active .azan-title{animation:none!important}}
+
+
+/* Solid text stays readable on every TV; gloss is confined to the border. */
+.azan-overlay .azan-live-label{
+ color:#fff4d6!important;-webkit-text-fill-color:#fff4d6!important;
+ background:rgba(15,12,9,.94)!important;background-image:none!important;
+ -webkit-background-clip:border-box!important;background-clip:border-box!important;
+ text-shadow:0 1px 2px #000!important;filter:none!important;
+ border:1px solid #f5cf79!important;font-size:clamp(16px,1.5vw,26px);
+ box-shadow:0 0 14px #e8b65355;animation:none!important;
+}
+.azan-overlay .azan-prayer,.azan-overlay .azan-title{
+ color:#ffe2a0!important;-webkit-text-fill-color:#ffe2a0!important;
+ background:none!important;text-shadow:0 2px 5px #000!important;
+}
+#azanPrices{display:none}
+.stage.azan-priority ~ * #azanPrices{display:block}
+body.azan-price-zoom #azanPrices{display:grid;gap:8px;padding:6px}
+body.azan-price-zoom #marketArea{display:none!important}
+.az-price-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border:1px solid #70572f;background:#10131a;border-radius:12px;color:#f9e7b9}
+.az-price-row strong{font-size:clamp(22px,2.2vw,38px);font-variant-numeric:tabular-nums;white-space:nowrap}
+.az-price-row small{font-size:12px;color:#d4bd89}
+
+
+/* During Azan enlarge the actual TradingView embeds. */
+body.tv-quote-zoom #marketArea{
+ display:grid!important;grid-template-rows:repeat(2,minmax(0,1fr));
+ gap:8px;padding:8px;
+}
+body.tv-quote-zoom #marketArea .market-item{position:relative;overflow:hidden}
+body.tv-quote-zoom #marketArea .tradingview-widget-container{
+ position:absolute;left:50%;top:50%;width:76.923%!important;height:76.923%!important;
+ transform:translate(-50%,-50%) scale(1.3)!important;
+ transform-origin:center center!important;
+}
+body.tv-quote-zoom #marketArea iframe{width:100%!important;height:100%!important}
+
 </style>
 </head>
 <body>
@@ -720,6 +780,12 @@ html.shaluq-mobile .stage.mobile-rates-focus:not(.azan-priority){height:var(--mo
  <div class="rates-embed" id="ratesEmbed"><iframe class="rates-frame" id="ratesFrame" title="Shaluq Live Bullion Rates" src="https://shaluq2.binarysightllc.com/" loading="eager" scrolling="no"></iframe></div>
  <div class="azan-overlay" id="azanOverlay" role="img" aria-label="Azan prayer background">
    <div class="azan-background" id="azanBackground"></div>
+   <div class="mosque-flares" aria-hidden="true">
+    <span class="mosque-flare" style="left:17.5%;top:33%"></span>
+    <span class="mosque-flare" style="left:82%;top:33%"></span>
+    <span class="mosque-flare" style="left:30%;top:72%"></span>
+    <span class="mosque-flare" style="left:70%;top:72%"></span>
+   </div>
    <div class="azan-fallback">
      <div class="azan-symbol">☪</div>
      <div class="azan-title" id="azanTitle">AZAN NOW</div>
@@ -1318,6 +1384,7 @@ async function fetchMetalUsdPerOunce(urls){
  for(const url of urls){
   try{
    const res=await fetchMetalWithTimeout(url,8500);
+   if(res.status===429){metalBackoffUntil=Date.now()+60000;throw new Error('Rate limit · retry later')}
    if(!res.ok)throw new Error('Metal price fetch failed');
    const payload=await res.json();
    const ouncePrice=extractOuncePrice(payload);
@@ -1333,6 +1400,7 @@ async function updateMetalGramRate(metal){
  const note=$(prefix+'UpdateLine');
  try{
   const usdOunce=await fetchMetalUsdPerOunce(METAL_PRICE_API[metal]);
+  window.azanSpot=window.azanSpot||{};window.azanSpot[metal]=usdOunce;
   const usdGram=usdOunce/TROY_OUNCE_GRAMS;
   $(prefix+'UsdGramRate').textContent=formatGramRate('USD',usdGram);
   $(prefix+'GramRate').textContent=formatGramRate('AED',usdGram*USD_TO_AED);
@@ -1343,11 +1411,25 @@ async function updateMetalGramRate(metal){
  }
 }
 function updateMetalGramRates(){
- if(isWeekendDubai())return;
  updateMetalGramRate('gold');updateMetalGramRate('silver');
 }
-updateMetalGramRates();
-setInterval(updateMetalGramRates,60000);
+// Dynamic polling: 5 seconds during Azan, 60 seconds otherwise.
+let metalPollTimer=null,metalPollBusy=false,lastMetalPoll=0,metalBackoffUntil=0;
+async function pollMetalRates(){
+ clearTimeout(metalPollTimer);
+ if(metalPollBusy)return;
+ const interval=60000;
+ const wait=Math.max(0,interval-(Date.now()-lastMetalPoll),metalBackoffUntil-Date.now());
+ if(wait>0){metalPollTimer=setTimeout(pollMetalRates,wait);return}
+ metalPollBusy=true;lastMetalPoll=Date.now();
+ try{await Promise.allSettled([updateMetalGramRate('gold'),updateMetalGramRate('silver')]);}
+ finally{
+  metalPollBusy=false;
+  metalPollTimer=setTimeout(pollMetalRates,60000);
+ }
+}
+window.rescheduleMetalPolling=()=>{clearTimeout(metalPollTimer);pollMetalRates()};
+setTimeout(pollMetalRates,0);
 
 /* AZAN — ENABLED BY DEFAULT. Samsung Tizen safe audio lifecycle. */
 const AZAN_PREF='shaluq-azan-enabled-v2';
@@ -1953,6 +2035,37 @@ setInterval(()=>{
 },250);
 
 setInterval(loadNews,10*60*1000);
+</script>
+<div id="prayerAdvance" role="status" aria-live="off"><div><small>PRAYER AZAN UPCOMING</small><strong id="advanceName"></strong></div><div class="advanceNumber" id="advanceSeconds"></div><div class="advanceBar" id="advanceBar"></div></div>
+<script>
+(function(){
+ const banner=document.getElementById('prayerAdvance');
+ function tick(){
+  let next=null;
+  if(audioEnabled&&!azanPlaying){
+   for(const day of Object.values(prayerDays)){
+    if(!day||!day.epochs)continue;
+    for(const name of names){
+     const at=day.epochs[name],ms=at-Date.now();
+     if(ms>0&&ms<=10000&&(!next||ms<next.ms))next={name,at,ms};
+    }
+   }
+  }
+  if(!next){banner.classList.remove('visible');return}
+  document.getElementById('advanceName').textContent=prayerDisplayName(next.name,next.at)+' · Azan soon';
+  document.getElementById('advanceSeconds').textContent=Math.ceil(next.ms/1000)+'s';
+  document.getElementById('advanceBar').style.width=(next.ms/100)+'%';
+  banner.classList.add('visible');
+ }
+ setInterval(tick,200);document.addEventListener('visibilitychange',tick);tick();
+})();
+</script>
+<script>
+(function(){
+ const overlay=document.getElementById('azanOverlay');
+ function sync(){document.body.classList.toggle('tv-quote-zoom',overlay.classList.contains('active'))}
+ new MutationObserver(sync).observe(overlay,{attributes:true,attributeFilter:['class']});sync();
+})();
 </script>
 </body>
 </html>
