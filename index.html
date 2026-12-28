@@ -659,6 +659,11 @@ body.tv-quote-zoom #marketArea .tradingview-widget-container{
 body.tv-quote-zoom #marketArea iframe{width:100%!important;height:100%!important}
 
 </style>
+<style>
+.gram-rate-prices.three-currencies{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.omr-rate[hidden]{display:none!important}
+.three-currencies strong{font-size:clamp(12px,1.65vw,26px)}
+</style>
 </head>
 <body>
 <div id="shaluq-opener">
@@ -830,12 +835,12 @@ body.tv-quote-zoom #marketArea iframe{width:100%!important;height:100%!important
  <div class="gram-rates" id="gramRates" aria-label="Gold and silver live prices per gram">
   <div class="gram-rate-card">
    <div class="gram-rate-heading">GOLD <span>24K SPOT · PER GRAM</span></div>
-   <div class="gram-rate-prices"><div><small>USD / GRAM</small><strong id="goldUsdGramRate">USD --</strong></div><div><small>AED / GRAM</small><strong id="goldGramRate">AED --</strong></div></div>
+   <div class="gram-rate-prices"><div><small>USD / GRAM</small><strong id="goldUsdGramRate">USD --</strong></div><div class="omr-rate" hidden><small>OMR / GRAM</small><strong id="goldOmrGramRate">OMR --</strong></div><div><small>AED / GRAM</small><strong id="goldGramRate">AED --</strong></div></div>
    <div class="gram-rate-note" id="goldUpdateLine">Connecting live rate...</div>
   </div>
   <div class="gram-rate-card silver">
    <div class="gram-rate-heading">SILVER <span>SPOT · PER GRAM</span></div>
-   <div class="gram-rate-prices"><div><small>USD / GRAM</small><strong id="silverUsdGramRate">USD --</strong></div><div><small>AED / GRAM</small><strong id="silverGramRate">AED --</strong></div></div>
+   <div class="gram-rate-prices"><div><small>USD / GRAM</small><strong id="silverUsdGramRate">USD --</strong></div><div class="omr-rate" hidden><small>OMR / GRAM</small><strong id="silverOmrGramRate">OMR --</strong></div><div><small>AED / GRAM</small><strong id="silverGramRate">AED --</strong></div></div>
    <div class="gram-rate-note" id="silverUpdateLine">Connecting live rate...</div>
   </div>
  </div>
@@ -887,6 +892,7 @@ body.tv-quote-zoom #marketArea iframe{width:100%!important;height:100%!important
  </div>
   <div class="prayer-location-controls" role="group" aria-label="Choose prayer time location">
    <button type="button" data-prayer-location="auto" class="active">AUTO</button>
+   <button type="button" data-prayer-location="oman">OMAN</button>
    <button type="button" data-prayer-location="dubai">DUBAI</button>
    <button type="button" data-prayer-location="tanzania">TANZANIA</button>
    <button type="button" data-prayer-location="india">INDIA</button>
@@ -959,6 +965,7 @@ body.tv-quote-zoom #marketArea iframe{width:100%!important;height:100%!important
 
 const TZ='Asia/Dubai'; // Dubai timezone for bullion-market scheduling; main clock follows selected location.
 const PRAYER_PRESETS={
+ oman:{city:'Muscat',country:'Oman',countryCode:'OM',latitude:23.588,longitude:58.3829,timezone:'Asia/Muscat',method:8},
  dubai:{city:'Dubai',country:'United Arab Emirates',countryCode:'AE',latitude:25.2048,longitude:55.2708,timezone:'Asia/Dubai',method:16},
  tanzania:{city:'Dar es Salaam',country:'Tanzania',countryCode:'TZ',latitude:-6.7924,longitude:39.2083,timezone:'Africa/Dar_es_Salaam',method:3},
  india:{city:'Chennai',country:'India',countryCode:'IN',latitude:13.0827,longitude:80.2707,timezone:'Asia/Kolkata',method:1}
@@ -971,12 +978,12 @@ let prayerDetectionRequest=0;
 function prayerNow(){return parts(new Date(),prayerLocation.timezone)}
 function prayerLocationId(){return locationId(prayerLocation)}
 function locationId(loc){return [loc.countryCode,loc.city,loc.latitude.toFixed(3),loc.longitude.toFixed(3)].join('|')}
-function scheduleLocationId(loc){return locationId(loc)+'|'+loc.timezone+'|'+loc.method+'|0'}
+function scheduleLocationId(loc){return locationId(loc)+'|'+loc.timezone+'|'+loc.method+'|'+(loc.countryCode==='TZ'?1:0)+'|v3'}
 function safePrayerZone(zone,fallback){
  if(typeof zone!=='string'||!zone.trim())return fallback||TZ;
  try{new Intl.DateTimeFormat('en-US',{timeZone:zone}).format(new Date());return zone}catch(e){return fallback||TZ}
 }
-function prayerMethod(countryCode){return countryCode==='AE'?16:countryCode==='IN'?1:3}
+function prayerMethod(countryCode){return countryCode==='AE'?16:countryCode==='OM'?8:countryCode==='IN'?1:3}
 
 const names=['Fajr','Dhuhr','Asr','Maghrib','Isha'];
 // Five original illustrated scenes using the dashboard's gold palette.
@@ -1141,13 +1148,56 @@ function assembleDay(p,t,loc){
  const epochs={};for(const name of names)epochs[name]=prayerEpoch(p,t[name],loc.timezone);
  return {times:t,epochs};
 }
+const omanOfficialDays=new Set();
+// Published MARA Muscat timetable, December 2026. Source: mara.gov.om/calendar_page2.asp
+const omanPublishedSeed={"2026-12-01":{"Fajr":"05:12","Dhuhr":"12:01","Asr":"15:04","Maghrib":"17:25","Isha":"18:39"},"2026-12-02":{"Fajr":"05:13","Dhuhr":"12:01","Asr":"15:04","Maghrib":"17:25","Isha":"18:39"},"2026-12-03":{"Fajr":"05:13","Dhuhr":"12:01","Asr":"15:04","Maghrib":"17:25","Isha":"18:40"},"2026-12-04":{"Fajr":"05:14","Dhuhr":"12:02","Asr":"15:04","Maghrib":"17:25","Isha":"18:40"},"2026-12-05":{"Fajr":"05:15","Dhuhr":"12:02","Asr":"15:05","Maghrib":"17:25","Isha":"18:40"},"2026-12-06":{"Fajr":"05:15","Dhuhr":"12:03","Asr":"15:05","Maghrib":"17:25","Isha":"18:40"},"2026-12-07":{"Fajr":"05:16","Dhuhr":"12:03","Asr":"15:05","Maghrib":"17:25","Isha":"18:40"},"2026-12-08":{"Fajr":"05:16","Dhuhr":"12:04","Asr":"15:05","Maghrib":"17:25","Isha":"18:41"},"2026-12-09":{"Fajr":"05:17","Dhuhr":"12:04","Asr":"15:05","Maghrib":"17:26","Isha":"18:41"},"2026-12-10":{"Fajr":"05:18","Dhuhr":"12:04","Asr":"15:06","Maghrib":"17:26","Isha":"18:41"},"2026-12-11":{"Fajr":"05:18","Dhuhr":"12:05","Asr":"15:06","Maghrib":"17:26","Isha":"18:42"},"2026-12-12":{"Fajr":"05:19","Dhuhr":"12:05","Asr":"15:06","Maghrib":"17:27","Isha":"18:42"},"2026-12-13":{"Fajr":"05:19","Dhuhr":"12:06","Asr":"15:07","Maghrib":"17:27","Isha":"18:42"},"2026-12-14":{"Fajr":"05:20","Dhuhr":"12:06","Asr":"15:07","Maghrib":"17:27","Isha":"18:43"},"2026-12-15":{"Fajr":"05:20","Dhuhr":"12:07","Asr":"15:07","Maghrib":"17:28","Isha":"18:43"},"2026-12-16":{"Fajr":"05:21","Dhuhr":"12:07","Asr":"15:08","Maghrib":"17:28","Isha":"18:44"},"2026-12-17":{"Fajr":"05:22","Dhuhr":"12:08","Asr":"15:08","Maghrib":"17:28","Isha":"18:44"},"2026-12-18":{"Fajr":"05:22","Dhuhr":"12:08","Asr":"15:09","Maghrib":"17:29","Isha":"18:44"},"2026-12-19":{"Fajr":"05:23","Dhuhr":"12:09","Asr":"15:09","Maghrib":"17:29","Isha":"18:45"},"2026-12-20":{"Fajr":"05:23","Dhuhr":"12:09","Asr":"15:10","Maghrib":"17:30","Isha":"18:45"},"2026-12-21":{"Fajr":"05:24","Dhuhr":"12:10","Asr":"15:10","Maghrib":"17:30","Isha":"18:46"},"2026-12-22":{"Fajr":"05:24","Dhuhr":"12:10","Asr":"15:11","Maghrib":"17:31","Isha":"18:46"},"2026-12-23":{"Fajr":"05:25","Dhuhr":"12:11","Asr":"15:11","Maghrib":"17:31","Isha":"18:47"},"2026-12-24":{"Fajr":"05:25","Dhuhr":"12:11","Asr":"15:12","Maghrib":"17:32","Isha":"18:47"},"2026-12-25":{"Fajr":"05:26","Dhuhr":"12:12","Asr":"15:12","Maghrib":"17:32","Isha":"18:48"},"2026-12-26":{"Fajr":"05:26","Dhuhr":"12:12","Asr":"15:13","Maghrib":"17:33","Isha":"18:48"},"2026-12-27":{"Fajr":"05:26","Dhuhr":"12:13","Asr":"15:13","Maghrib":"17:33","Isha":"18:49"},"2026-12-28":{"Fajr":"05:27","Dhuhr":"12:13","Asr":"15:14","Maghrib":"17:34","Isha":"18:49"},"2026-12-29":{"Fajr":"05:27","Dhuhr":"12:14","Asr":"15:14","Maghrib":"17:34","Isha":"18:50"},"2026-12-30":{"Fajr":"05:28","Dhuhr":"12:14","Asr":"15:15","Maghrib":"17:35","Isha":"18:51"},"2026-12-31":{"Fajr":"05:28","Dhuhr":"12:15","Asr":"15:16","Maghrib":"17:36","Isha":"18:51"}};
+const tanzaniaPublishedDays=new Map();
+async function readTanzaniaPublished(p){
+ if(location.protocol==='file:')return null;
+ const controller=new AbortController();
+ const timer=setTimeout(()=>controller.abort(),5000);
+ try{
+  const res=await fetch('./prayer-data/tanzania/'+p.year+'-'+p.month+'.json',{cache:'no-store',signal:controller.signal});
+  if(!res.ok)return null;
+  const data=await res.json();
+  if(data.school!=='Hanafi'||typeof data.source!=='string'||!data.source.trim())return null;
+  const row=data.days&&data.days[dateKey(p)];
+  if(!validTimes(row))return null;
+  tanzaniaPublishedDays.set(dateKey(p),data.source);
+  return row;
+ }catch(e){return null}finally{clearTimeout(timer)}
+}
+async function readOmanOfficial(p){
+ if(location.protocol==='file:')return null;
+ const controller=new AbortController();
+ const timer=setTimeout(()=>controller.abort(),5000);
+ try{
+  const res=await fetch('./prayer-data/oman/'+p.year+'-'+p.month+'.json',{cache:'no-store',signal:controller.signal});
+  if(!res.ok)return null;
+  const data=await res.json();
+  if(data.source!=='MARA Muscat')return null;
+  const row=data.days&&data.days[dateKey(p)];
+  return validTimes(row)?row:null;
+ }catch(e){return null}finally{clearTimeout(timer)}
+}
 async function fetchDay(p,loc){
+ if(loc.countryCode==='TZ'&&loc.city==='Dar es Salaam'){
+  const published=await readTanzaniaPublished(p);
+  if(published)return published;
+ }
+ if(loc.countryCode==='OM'&&loc.city==='Muscat'){
+  const dayKey=dateKey(p);
+  const official=await readOmanOfficial(p)||omanPublishedSeed[dayKey];
+  if(validTimes(official)){omanOfficialDays.add(dayKey);return official}
+  omanOfficialDays.delete(dayKey);
+  throw Error('Official Muscat timetable unavailable for '+dayKey);
+ }
  const key=dateKey(p),cacheId=scheduleLocationId(loc)+'@'+key;
  const cache=cached();
  if(validTimes(cache[cacheId]))return cache[cacheId];
  const url='https://api.aladhan.com/v1/timings/'+apiKey(p)+
   '?latitude='+encodeURIComponent(loc.latitude)+'&longitude='+encodeURIComponent(loc.longitude)+
-  '&method='+loc.method+'&school=0';
+  '&method='+loc.method+'&school='+(loc.countryCode==='TZ'?1:0);
  const controller=typeof AbortController==='function'?new AbortController():null;
  let timer;
  try{
@@ -1169,7 +1219,10 @@ async function fetchDay(p,loc){
  }finally{clearTimeout(timer)}
 }
 function prayerStatus(message){
- $('prayerStatus').textContent=message||('Source: AlAdhan · '+prayerLocation.city+' · method '+prayerLocation.method);
+ const official=prayerLocation.countryCode==='OM'&&omanOfficialDays.has(dateKey(prayerNow()));
+ const published=prayerLocation.countryCode==='TZ'&&tanzaniaPublishedDays.get(dateKey(prayerNow()));
+ const source=official?'Oman Ministry · Muscat timetable':published?('Published Hanafi · '+published):prayerLocation.countryCode==='TZ'?'AlAdhan · Hanafi calculated (unverified locally)':'AlAdhan · calculated · '+prayerLocation.city;
+ $('prayerStatus').textContent=message||source;
 }
 function resetPrayerDisplay(message){
  lastPrayerMarkup='';lastCurrentName=null;prayerInitialized=false;
@@ -1203,7 +1256,7 @@ function requestPrayerDay(p){
   if(revision!==prayerLocationRevision)return;
   prayerRetryAfter[key]=Date.now()+PRAYER_RETRY_MS;
   if(key===dateKey(prayerNow())&&!prayerDays[key]){
-   prayerStatus('Prayer service unavailable · retrying');
+   prayerStatus(prayerLocation.countryCode==='OM'?'Official Muscat timetable unavailable · retrying':'Prayer service unavailable · retrying');
    $('prayerRows').innerHTML='<div class="notice">Waiting for today’s prayer times…</div>';
   }
  }).finally(()=>{if(revision===prayerLocationRevision)delete prayerRequests[key]});
@@ -1339,12 +1392,15 @@ function updateDisplayMode(){
 /* Gold and silver spot per-gram values, sourced from the supplied rate HTML. */
 const TROY_OUNCE_GRAMS=31.1035;
 const USD_TO_AED=3.674;
+// Indicative conversion: 1 OMR is approximately USD 2.6008.
+const USD_TO_OMR=1/2.6008;
 const METAL_PRICE_API={
  gold:['https://api.gold-api.com/price/XAU','https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/XAU/USD'],
  silver:['https://api.gold-api.com/price/XAG','https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/XAG/USD']
 };
 function formatGramRate(currency,value){
- return currency+' '+value.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+ const digits=currency==='OMR'?3:2;
+ return currency+' '+value.toLocaleString('en-US',{minimumFractionDigits:digits,maximumFractionDigits:digits});
 }
 function metalSafeNumber(value){
  if(typeof value==='number')return value;
@@ -1404,6 +1460,7 @@ async function updateMetalGramRate(metal){
   const usdGram=usdOunce/TROY_OUNCE_GRAMS;
   $(prefix+'UsdGramRate').textContent=formatGramRate('USD',usdGram);
   $(prefix+'GramRate').textContent=formatGramRate('AED',usdGram*USD_TO_AED);
+  $(prefix+'OmrGramRate').textContent=formatGramRate('OMR',usdGram*USD_TO_OMR);
   note.textContent='Updated '+new Intl.DateTimeFormat('en-GB',{timeZone:TZ,hour:'2-digit',minute:'2-digit',hour12:true}).format(new Date())+' Dubai';
  }catch(e){
   /* Keep the last valid quote on temporary network failures, but label it stale. */
@@ -1688,6 +1745,9 @@ function renderPrayer(){
    IP-based city detection does not request TV browser GPS permissions.
    If it is blocked, use the device timezone; Dubai is the safe fallback. */
 function updatePrayerLocationControls(){
+ const showOmr=prayerLocation.countryCode==='OM';
+ document.querySelectorAll('.omr-rate').forEach(el=>{el.hidden=!showOmr});
+ document.querySelectorAll('.gram-rate-prices').forEach(el=>el.classList.toggle('three-currencies',showOmr));
  document.querySelectorAll('[data-prayer-location]').forEach(b=>{
   const selected=b.dataset.prayerLocation===prayerLocationMode;
   b.classList.toggle('active',selected);
@@ -1741,12 +1801,13 @@ async function detectPrayerLocation(){
    const country=String(data.country||'').trim();
    const city=String(data.city||'').trim()||country||'Your Location';
    const zone=data.timezone&&data.timezone.id;
-   detected=code==='AE'&&/dubai/i.test(city)?{...PRAYER_PRESETS.dubai}:{city,country,countryCode:code||'OTHER',latitude:Number(data.latitude),longitude:Number(data.longitude),timezone:safePrayerZone(zone,TZ),method:prayerMethod(code)};
+   detected=code==='OM'?{...PRAYER_PRESETS.oman}:code==='AE'&&/dubai/i.test(city)?{...PRAYER_PRESETS.dubai}:{city,country,countryCode:code||'OTHER',latitude:Number(data.latitude),longitude:Number(data.longitude),timezone:safePrayerZone(zone,TZ),method:prayerMethod(code)};
   }
  }catch(e){}
  if(!detected){
   const zone=Intl.DateTimeFormat().resolvedOptions().timeZone||'';
-  if(zone==='Asia/Kolkata'||zone==='Asia/Calcutta')detected={...PRAYER_PRESETS.india};
+  if(zone==='Asia/Muscat')detected={...PRAYER_PRESETS.oman};
+  else if(zone==='Asia/Kolkata'||zone==='Asia/Calcutta')detected={...PRAYER_PRESETS.india};
   else if(zone==='Africa/Dar_es_Salaam')detected={...PRAYER_PRESETS.tanzania};
   else detected={...PRAYER_PRESETS.dubai};
  }
